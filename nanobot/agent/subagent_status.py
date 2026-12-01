@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import Annotated, Literal
+
+from pydantic import Field
 
 from nanobot.providers.base import LLMUsage
 
@@ -34,7 +36,8 @@ class SubagentStatus:
     usage: LLMUsage | None = None
     stop_reason: str | None = None
     error: str | None = None
-    origin_message_id: str | None = None
+    # Channels such as Telegram report integer message ids.
+    origin_message_id: Annotated[str | None, Field(coerce_numbers_to_str=True)] = None
     origin_turn_id: str | None = None
     created_at: float = field(default_factory=time.time)
     completed_at: float | None = None

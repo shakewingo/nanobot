@@ -1011,6 +1011,30 @@ async def test_child_sessions_migrate_from_legacy_jsonl_and_reopen(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_task_saved_with_integer_channel_message_id_stays_readable(tmp_path):
+    manager, sessions, runtime = manager_with_storage(tmp_path / "agent", tmp_path / "sessions")
+    parent = sessions.get_or_create("telegram:42")
+    sessions.save(parent)
+    manager.runner.run = AsyncMock(return_value=AgentRunResult(messages=[], final_content="Verified"))
+    await manager.run_inline("inspect", session_key=parent.key, runtime=runtime)
+    task_id, = manager.statuses_for_session(parent.key)
+    child = sessions.get_existing(SubagentSessions.key(task_id))
+    # Telegram reports integer message ids, which the task header stores unchanged.
+    task = {**child.metadata[TASK_METADATA_KEY], "origin_message_id": 3538}
+    await sessions.state.update_metadata(child.key, {TASK_METADATA_KEY: task})
+    await manager.close()
+
+    restarted, _, _ = manager_with_storage(tmp_path / "agent", tmp_path / "sessions")
+    try:
+        await restarted.recover_interrupted()
+        assert restarted.check(task_id, parent.key).origin_message_id == "3538"
+        assert [status.origin_message_id
+                for status in restarted.statuses_for_session(parent.key).values()] == ["3538"]
+    finally:
+        await restarted.close()
+
+
+@pytest.mark.asyncio
 async def test_unreadable_task_history_is_not_an_empty_list(tmp_path):
     manager, sessions, runtime = manager_with_storage(tmp_path / "agent", tmp_path / "sessions")
     parent = sessions.get_or_create("websocket:parent")
