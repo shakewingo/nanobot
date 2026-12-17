@@ -359,3 +359,73 @@ def test_corrupt_store_offline_add_and_in_memory_snapshot(tmp_path: Path) -> Non
     jobs = service.list_jobs(include_disabled=True)
     assert len(jobs) == 1
     assert jobs[0].name == "Daily Loving Message"
+
+
+async def _no_op(_job: CronJob) -> None:
+    return None
+
+
+def _restart(store_path: Path, *jobs: CronJob) -> CronService:
+    """Model a gateway start: a fresh service re-registers each enabled system job."""
+    service = CronService(store_path, on_job=_no_op)
+    for job in jobs:
+        service.register_system_job(job)
+    return service
+
+
+def _heartbeat_job(every_ms: int = 60_000) -> CronJob:
+    return CronJob(
+        id="heartbeat",
+        name="heartbeat",
+        schedule=CronSchedule(kind="every", every_ms=every_ms),
+        payload=CronPayload(kind="system_event"),
+    )
+
+
+@pytest.mark.asyncio
+async def test_system_job_restart_keeps_run_state(tmp_path: Path) -> None:
+    # Dream (cron) and Heartbeat (every) keep last run, status, history and creation time (#7100)
+    store_path = tmp_path / "cron" / "jobs.json"
+    first = _restart(store_path, _system_job(), _heartbeat_job())
+    for job_id in ("dream", "heartbeat"):
+        assert await first.run_job(job_id, force=True)
+    before = {job.id: job for job in first.list_jobs(include_disabled=True)}
+
+    restarted = _restart(store_path, _system_job(), _heartbeat_job())
+    for job_id, old in before.items():
+        new = restarted.get_job(job_id)
+        assert new is not None
+        assert len(new.state.run_history) == 1
+        assert new.state.run_history == old.state.run_history
+        assert (new.state.last_run_at_ms, new.state.last_status) == (old.state.last_run_at_ms, "ok")
+        assert new.created_at_ms == old.created_at_ms
+
+    # A pending interval run still survives the restart (#6167)
+    hourly_store = tmp_path / "hourly" / "jobs.json"
+    pending = _restart(hourly_store, _heartbeat_job(every_ms=3_600_000)).get_job("heartbeat")
+    resumed = _restart(hourly_store, _heartbeat_job(every_ms=3_600_000)).get_job("heartbeat")
+    assert pending is not None and resumed is not None
+    assert resumed.state.next_run_at_ms == pending.state.next_run_at_ms
+
+
+@pytest.mark.asyncio
+async def test_system_job_schedule_change_and_reenable(tmp_path: Path) -> None:
+    # A schedule change keeps history and only recomputes the next run
+    store_path = tmp_path / "cron" / "jobs.json"
+    first = _restart(store_path, _system_job())
+    assert await first.run_job("dream", force=True)
+    old_next = first.get_job("dream").state.next_run_at_ms
+
+    moved_job = _system_job()
+    moved_job.schedule = CronSchedule(kind="cron", expr="30 */3 * * *", tz="UTC")
+    moved = _restart(store_path, moved_job).get_job("dream")
+    assert moved is not None
+    assert len(moved.state.run_history) == 1
+    assert moved.state.next_run_at_ms not in (None, old_next)
+
+    # Turning the feature off removes the job and its history; re-enabling starts fresh (#5407)
+    disabled = _restart(store_path)
+    assert disabled.remove_system_job("dream")
+    reenabled = _restart(store_path, _system_job()).get_job("dream")
+    assert reenabled is not None
+    assert reenabled.state.run_history == []
