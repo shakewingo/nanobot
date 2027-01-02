@@ -561,17 +561,16 @@ class ExecTool(Tool):
         return env
 
     def _guard_patterns(self, command: str, *, restricted: bool) -> str | None:
-        lower = command.lower()
         if self.allow_patterns:
-            segments = self._split_shell_segments(lower)
+            segments = self._split_shell_segments(command)
             if segments and all(
-                any(re.fullmatch(pattern, segment) for pattern in self.allow_patterns)
+                any(re.fullmatch(pattern, segment, re.IGNORECASE) for pattern in self.allow_patterns)
                 for segment in segments
             ):
                 return None
 
         deny_patterns = self._restricted_deny_patterns if restricted else self.deny_patterns
-        if any(re.search(pattern, lower) for pattern in deny_patterns):
+        if any(re.search(pattern, command, re.IGNORECASE) for pattern in deny_patterns):
             return ToolResult.error("Error: Command blocked by deny pattern filter")
         if self.allow_patterns:
             return ToolResult.error("Error: Command blocked by allowlist filter (not in allowlist)")

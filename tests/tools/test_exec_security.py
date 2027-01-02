@@ -606,6 +606,22 @@ def test_allow_patterns_is_whitelist_only():
     assert "allowlist" in result.lower()
 
 
+@pytest.mark.parametrize("restricted", [False, True])
+@pytest.mark.parametrize("command", ["psql -c 'DROP TABLE users'", "psql -c 'drop table users'"])
+def test_deny_patterns_ignore_case(command, restricted):
+    tool = ExecTool(deny_patterns=[r"\bDROP\s+TABLE\b"], restrict_to_workspace=restricted)
+    result = tool._guard_command(command, "/tmp")
+    assert result is not None
+    assert "deny pattern filter" in result.lower()
+
+
+def test_allow_patterns_ignore_case():
+    tool = ExecTool(allow_patterns=[r"curl -X GET \S+"])
+    assert tool._guard_command("curl -X GET example.com", "/tmp") is None
+    assert tool._guard_command("curl -x get example.com", "/tmp") is None
+    assert tool._guard_command("curl -X POST example.com", "/tmp") is not None
+
+
 def test_split_shell_segments_keep_line_continuation_intact():
     assert ExecTool._split_shell_segments("echo allowlisted \\\nextra") == [
         "echo allowlisted \\\nextra"
