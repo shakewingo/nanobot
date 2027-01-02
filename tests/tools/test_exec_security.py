@@ -93,10 +93,10 @@ async def test_exec_full_access_enforces_only_configured_patterns(tmp_path):
     unrestricted = ExecTool(
         working_dir=str(tmp_path),
         restrict_to_workspace=False,
-        deny_patterns=[r"echo\s+blocked"],
+        deny_patterns=[r"echo\s+BLOCKED"],
     )
-    assert "blocked by deny pattern" in await unrestricted.execute(command="echo blocked")
-    commands = ("echo reboot", "echo ../outside", "echo http://169.254.169.254/latest/meta-data/")
+    assert "blocked by deny pattern" in await unrestricted.execute(command="echo BLOCKED")
+    commands = ("echo blocked", "echo reboot", "echo ../outside", "echo http://169.254.169.254/latest/meta-data/")
     results = await asyncio.gather(*(
         unrestricted.execute(command=command, yield_time_ms=10000) for command in commands
     ))
@@ -586,7 +586,9 @@ def test_allow_patterns_do_not_bypass_rejected_commands(command, reason, allow_p
 def test_extra_deny_patterns_from_config():
     tool = ExecTool(deny_patterns=[r"\bping\b"], restrict_to_workspace=True)
     assert tool._guard_command("ping example.com", "/tmp") is not None
+    assert tool._guard_command("PING example.com", "/tmp") is None
     assert tool._guard_command("rm -rf /tmp/x", "/tmp") is not None
+    assert tool._guard_command("RM -RF /tmp/x", "/tmp") is not None
 
 
 def test_allow_patterns_bypass_extra_deny():
@@ -607,18 +609,18 @@ def test_allow_patterns_is_whitelist_only():
 
 
 @pytest.mark.parametrize("restricted", [False, True])
-@pytest.mark.parametrize("command", ["psql -c 'DROP TABLE users'", "psql -c 'drop table users'"])
-def test_deny_patterns_ignore_case(command, restricted):
-    tool = ExecTool(deny_patterns=[r"\bDROP\s+TABLE\b"], restrict_to_workspace=restricted)
-    result = tool._guard_command(command, "/tmp")
-    assert result is not None
-    assert "deny pattern filter" in result.lower()
+def test_deny_patterns_respect_regex_case_flags(restricted):
+    tool = ExecTool(deny_patterns=[r"\bDROP\s+TABLE\b", r"(?i)remove-item"], restrict_to_workspace=restricted)
+    assert tool._guard_command("psql -c 'DROP TABLE users'", "/tmp") is not None
+    assert tool._guard_command("psql -c 'drop table users'", "/tmp") is None
+    assert tool._guard_command("Remove-Item file", "/tmp") is not None
 
 
-def test_allow_patterns_ignore_case():
-    tool = ExecTool(allow_patterns=[r"curl -X GET \S+"])
-    assert tool._guard_command("curl -X GET example.com", "/tmp") is None
-    assert tool._guard_command("curl -x get example.com", "/tmp") is None
+@pytest.mark.parametrize("restricted", [False, True])
+def test_allow_patterns_preserve_option_case(restricted):
+    tool = ExecTool(allow_patterns=[r"(?i:curl) -X GET \S+"], restrict_to_workspace=restricted)
+    assert tool._guard_command("CURL -X GET example.com", "/tmp") is None
+    assert tool._guard_command("curl -x GET example.com", "/tmp") is not None
     assert tool._guard_command("curl -X POST example.com", "/tmp") is not None
 
 

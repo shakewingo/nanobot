@@ -187,8 +187,7 @@ class ExecTool(Tool):
         self.sandbox = sandbox
         self.sandbox_launcher = sandbox_launcher
         self.deny_patterns = tuple(deny_patterns or ())
-        self._restricted_deny_patterns = (
-            *self.deny_patterns,
+        self._builtin_deny_patterns = (
             r"\brm\s+-[rf]{1,2}\b",
             r"\bdel\s+/[fq]\b",
             r"\brmdir\s+/s\b",
@@ -564,13 +563,16 @@ class ExecTool(Tool):
         if self.allow_patterns:
             segments = self._split_shell_segments(command)
             if segments and all(
-                any(re.fullmatch(pattern, segment, re.IGNORECASE) for pattern in self.allow_patterns)
+                any(re.fullmatch(pattern, segment) for pattern in self.allow_patterns)
                 for segment in segments
             ):
                 return None
 
-        deny_patterns = self._restricted_deny_patterns if restricted else self.deny_patterns
-        if any(re.search(pattern, command, re.IGNORECASE) for pattern in deny_patterns):
+        denied = any(re.search(pattern, command) for pattern in self.deny_patterns)
+        if restricted and not denied:
+            lower = command.lower()
+            denied = any(re.search(pattern, lower) for pattern in self._builtin_deny_patterns)
+        if denied:
             return ToolResult.error("Error: Command blocked by deny pattern filter")
         if self.allow_patterns:
             return ToolResult.error("Error: Command blocked by allowlist filter (not in allowlist)")

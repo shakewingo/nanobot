@@ -2,6 +2,8 @@
 
 Always update nanobot using the same method you used to install it. Do not switch package managers to work around an error.
 
+If you use `tools.exec.allowPatterns` or `tools.exec.denyPatterns`, review them before updating. Older versions lowercased commands before matching. Rules now see the original case, so a lowercase deny rule can miss uppercase commands and a previously inactive allow rule can start matching. Use `(?i)` at the start of a pattern to ignore case. Built-in rules are unchanged.
+
 ## Update from the WebUI
 
 1. Click the update notice in the top bar, or open **Settings → About → Update** (opening the dialog only checks for updates—it does not install or restart anything).
